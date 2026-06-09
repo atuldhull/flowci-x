@@ -1,0 +1,66 @@
+# ─────────────────────────────────────────────────────────────
+# FlowCI X — docker compose
+#
+# Default: just the app, SQLite, mock AI — `docker compose up --build`.
+# Production extras (Postgres, Redis, Qdrant, Ollama) are provided under
+# the `prod` profile: `docker compose --profile prod up --build`.
+# ─────────────────────────────────────────────────────────────
+
+services:
+  app:
+    build: .
+    ports:
+      - "3003:3003"
+    environment:
+      # Local default (SQLite). For Postgres, comment this out and use the
+      # DATABASE_URL under the `prod` block below.
+      DATABASE_URL: "file:./dev.db"
+      LLM_PROVIDER: "${LLM_PROVIDER:-mock}"
+      OLLAMA_BASE_URL: "http://ollama:11434"
+      OLLAMA_MODEL: "${OLLAMA_MODEL:-llama3.1}"
+      NEXT_PUBLIC_APP_NAME: "FlowCI X"
+    volumes:
+      # Persist the SQLite DB across restarts (seed runs on first boot).
+      - flowci_db:/app/prisma
+    restart: unless-stopped
+
+  # ── Production-grade backing services (opt-in) ──
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["prod"]
+    environment:
+      POSTGRES_USER: flowci
+      POSTGRES_PASSWORD: flowci
+      POSTGRES_DB: flowci
+    ports:
+      - "5432:5432"
+    volumes:
+      - flowci_pg:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["prod"]
+    ports:
+      - "6379:6379"
+
+  qdrant:
+    image: qdrant/qdrant:latest
+    profiles: ["prod"]
+    ports:
+      - "6333:6333"
+    volumes:
+      - flowci_qdrant:/qdrant/storage
+
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["prod"]
+    ports:
+      - "11434:11434"
+    volumes:
+      - flowci_ollama:/root/.ollama
+
+volumes:
+  flowci_db:
+  flowci_pg:
+  flowci_qdrant:
+  flowci_ollama:

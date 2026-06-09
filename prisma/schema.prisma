@@ -1,0 +1,231 @@
+// ─────────────────────────────────────────────────────────────
+// FlowCI X — Prisma schema
+//
+// Datasource is SQLite for zero-config local dev. To move to
+// PostgreSQL, change `provider` to "postgresql" and point
+// DATABASE_URL at your server — the model definitions are
+// portable as-is.
+//
+// SQLite has no native ENUM or JSON column types, so:
+//   * status/category fields are String with documented unions
+//     (the allowed values live in src/lib/constants.ts)
+//   * structured data (graphs, logs, vectors) is stored as JSON
+//     in String columns and parsed in the app layer.
+// ─────────────────────────────────────────────────────────────
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id          String   @id @default(cuid())
+  githubId    String?  @unique
+  login       String   @unique
+  name        String?
+  email       String?
+  avatarUrl   String?
+  accessToken String? // encrypted at rest in production
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  repositories Repository[]
+
+  @@map("users")
+}
+
+model Repository {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fullName      String // owner/repo
+  name          String
+  owner         String
+  defaultBranch String   @default("main")
+  private       Boolean  @default(false)
+  description   String?
+  htmlUrl       String?
+  language      String?
+  framework     String?
+  stars         Int      @default(0)
+  // JSON: { framework, language, packageManager, runtime, buildCommand,
+  //         installCommand, deployTarget, confidence, summary, signals[] }
+  stackProfile  String?
+  connectedAt   DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  pipelines     Pipeline[]
+  runs          Run[]
+  deployments   Deployment[]
+  knowledgeBase KnowledgeBase[]
+
+  @@unique([userId, fullName])
+  @@map("repositories")
+}
+
+model Pipeline {
+  id           String   @id @default(cuid())
+  repositoryId String
+  repository   Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  name         String   @default("Default Pipeline")
+  graph        String // JSON React-Flow graph: { nodes: [...], edges: [...] }
+  compiledYaml String? // last compiled GitHub Actions YAML
+  version      Int      @default(1)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  nodes PipelineNode[]
+  runs  Run[]
+
+  @@map("pipelines")
+}
+
+model PipelineNode {
+  id         String   @id @default(cuid())
+  pipelineId String
+  pipeline   Pipeline @relation(fields: [pipelineId], references: [id], onDelete: Cascade)
+  nodeKey    String // stable key referenced by graph edges
+  type       String // trigger|setup|build|test|lint|security|deploy|notify|custom
+  label      String
+  config     String? // JSON per-node config
+  positionX  Float    @default(0)
+  positionY  Float    @default(0)
+
+  @@map("pipeline_nodes")
+}
+
+model Run {
+  id            String   @id @default(cuid())
+  repositoryId  String
+  repository    Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  pipelineId    String?
+  pipeline      Pipeline?  @relation(fields: [pipelineId], references: [id], onDelete: SetNull)
+  number        Int        @default(1)
+  githubRunId   String?    @unique // GitHub Actions workflow_run id (real runs only)
+  // queued|in_progress|success|failed|ai_analyzing|explained|fix_proposed|cancelled
+  status        String     @default("queued")
+  trigger       String     @default("push") // push|pull_request|manual|schedule
+  commitSha     String?
+  commitMessage String?
+  branch        String     @default("main")
+  riskScore     Float? // predictive failure probability 0..1
+  durationMs    Int?
+  startedAt     DateTime   @default(now())
+  finishedAt    DateTime?
+
+  steps        RunStep[]
+  explanations Explanation[]
+  deployments  Deployment[]
+
+  @@unique([repositoryId, number])
+  @@map("runs")
+}
+
+model RunStep {
+  id         String   @id @default(cuid())
+  runId      String
+  run        Run      @relation(fields: [runId], references: [id], onDelete: Cascade)
+  name       String
+  nodeType   String // mirrors PipelineNode.type
+  status     String   @default("queued")
+  orderIndex Int      @default(0)
+  exitCode   Int?
+  logs       String? // raw text logs
+  durationMs Int?
+  startedAt  DateTime?
+  finishedAt DateTime?
+
+  @@map("run_steps")
+}
+
+model Explanation {
+  id           String   @id @default(cuid())
+  runId        String
+  run          Run      @relation(fields: [runId], references: [id], onDelete: Cascade)
+  category     String // dependency|syntax|env|version|test|build|deploy|network|unknown
+  rootCause    String
+  explanation  String // plain-English explanation
+  suggestedFix String?
+  patch        String? // unified diff
+  confidence   Float    @default(0)
+  provider     String   @default("mock") // mock|ollama|openai|anthropic
+  references   String? // JSON: matched knowledge-base ids/titles
+  createdAt    DateTime @default(now())
+
+  fixPr FixPr?
+
+  @@map("explanations")
+}
+
+model FixPr {
+  id            String      @id @default(cuid())
+  explanationId String      @unique
+  explanation   Explanation @relation(fields: [explanationId], references: [id], onDelete: Cascade)
+  status        String      @default("draft") // draft|validated|opened|merged|closed|rejected
+  branch        String
+  title         String
+  body          String?
+  diff          String?
+  prNumber      Int?
+  prUrl         String?
+  validation    String? // JSON: { diffSyntaxOk, applyOk, scopeOk, parseOk }
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@map("fix_prs")
+}
+
+model Deployment {
+  id           String     @id @default(cuid())
+  repositoryId String
+  repository   Repository @relation(fields: [repositoryId], references: [id], onDelete: Cascade)
+  runId        String?
+  run          Run?       @relation(fields: [runId], references: [id], onDelete: SetNull)
+  provider     String // vercel|railway|render
+  environment  String     @default("production")
+  status       String     @default("pending") // pending|building|live|failed|rolled_back
+  url          String?
+  commitSha    String?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@map("deployments")
+}
+
+model KnowledgeBase {
+  id           String      @id @default(cuid())
+  repositoryId String?
+  repository   Repository? @relation(fields: [repositoryId], references: [id], onDelete: SetNull)
+  category     String
+  title        String
+  signature    String // error signature/pattern used for fast matching
+  symptom      String
+  rootCause    String
+  fix          String
+  language     String?
+  framework    String?
+  usageCount   Int         @default(0)
+  source       String      @default("curated") // curated|learned
+  createdAt    DateTime    @default(now())
+
+  embedding Embedding?
+
+  @@map("knowledge_base")
+}
+
+model Embedding {
+  id              String        @id @default(cuid())
+  knowledgeBaseId String        @unique
+  knowledgeBase   KnowledgeBase @relation(fields: [knowledgeBaseId], references: [id], onDelete: Cascade)
+  vector          String // JSON array of floats
+  dim             Int           @default(64)
+  model           String        @default("local-hash-embed")
+  createdAt       DateTime      @default(now())
+
+  @@map("embeddings")
+}
