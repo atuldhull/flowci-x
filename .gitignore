@@ -33,3 +33,9 @@ yarn-error.log*
 
 # typescript
 *.tsbuildinfo
+
+# local agent/tooling config
+CLAUDE.md
+AGENTS.md
+.claude/
+*.tsbuildinfo

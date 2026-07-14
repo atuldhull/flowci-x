@@ -1,34 +1,41 @@
-<div align="center">
+# FlowCI X
 
-# ⬡ FlowCI X
+**A visual pipeline compiler and failure classifier for GitHub Actions.** You drag nodes to
+describe a build; it compiles them to deterministic GitHub Actions YAML. When a run fails, it
+classifies the failure and drafts a suggested fix.
 
-### AI-Powered Self-Healing CI/CD & Deployment Copilot
+[Architecture](docs/ARCHITECTURE.md) · [API](docs/API.md) · [Database](docs/DATABASE.md) · [Deployment](docs/DEPLOYMENT.md)
 
-*Understands your repo · builds pipelines visually · explains failures in plain English · proposes fixes as pull requests — your AI DevOps engineer.*
+## What actually works, and what doesn't
 
-**▶ [How It Works — start here](docs/HOW_IT_WORKS.md)** · [Architecture](docs/ARCHITECTURE.md) · [Implementation Plan](docs/IMPLEMENTATION_PLAN.md) · [API](docs/API.md) · [Database](docs/DATABASE.md) · [Design System](docs/DESIGN_SYSTEM.md) · [Deployment](docs/DEPLOYMENT.md)
+This started as a coursework project and it is a **prototype with a simulated runner**. I'd
+rather list the seams than have you find them:
 
-</div>
+**Real, and the part worth reading:**
 
----
+- **Pipeline compiler** (`src/lib/engine/pipeline-compiler.ts`) — takes the node graph, runs a
+  topological sort with cycle detection, and emits valid GitHub Actions YAML. This is the piece
+  I'd defend in a code review.
+- **Stack detection** (`src/lib/engine/stack-detector.ts`) — infers framework, package manager,
+  runtime and deploy target from repo file signals. No AI involved; it's heuristics over
+  lockfiles, configs and directory layout.
+- **GitHub integration** (`src/lib/integrations/github.ts`) — genuinely fetches public repo
+  contents, and the Git Data `tree → commit → ref` flow for opening a PR is real and correct.
 
-## What is FlowCI X?
+**Simulated — do not read these as working features:**
 
-Beginner, indie, and AI-assisted builders can create prototypes fast but struggle to **ship them reliably** — pipelines are YAML-first, logs are cryptic, and failure messages aren't beginner-friendly.
+- **It does not execute pipelines.** `run-simulator.ts` replays canned logs. There is no
+  runner, no container, no `child_process` anywhere in this repo.
+- **"Self-healing" is not real.** With no `GITHUB_TOKEN` set (the default), the fix flow calls
+  `simulatedPr()`, which invents a PR number with `Math.random()` and returns a URL that goes
+  nowhere. Even with a token, the "fix" commits a `.patch` text file into `.flowci/fixes/` — it
+  never edits your source. The patch generator only handles dependency errors, and the diff it
+  emits is not a valid unified diff.
+- **The failure "AI" is a regex.** `classify()` is about eight regular expressions. The default
+  `LLM_PROVIDER` is `mock`. Point it at Ollama or Anthropic to get an actual model.
 
-FlowCI X is an intelligent control layer **above** GitHub Actions. It:
-
-- 🧠 **Detects your stack** (framework, package manager, runtime, deploy target) from repo signals + AI verification.
-- 🔧 **Builds pipelines visually** — drag nodes; we compile deterministic GitHub Actions YAML.
-- 📡 **Tracks runs live** with a DAG, run history, and streamed logs.
-- ✨ **Explains failures** in plain English with a root cause, fix, and confidence score (RAG-grounded).
-- 🩹 **Self-heals** — validates a patch and opens a reviewable PR. **Never auto-merges.**
-- 🚀 **Deploys intelligently** with provider recommendation + rollback.
-- 📈 **Predicts failures** before you ship, with an explainable risk score.
-- 🤖 **Chats** with your repos, runs, logs and deployments.
-- 📚 **Learns** — stores historical failures + fixes, retrievable by vector search.
-
-> **Runs 100% free & local.** No paid API key required — the AI layer ships with a deterministic offline explainer and an optional **free local Ollama** backend. Plug in OpenAI/Anthropic only if you want to.
+If I picked this up again, the first job would be replacing the simulator with a real runner and
+making the patch flow produce a diff `git apply` will accept.
 
 ---
 
